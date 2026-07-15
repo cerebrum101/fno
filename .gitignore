@@ -1,0 +1,21 @@
+# environments
+venv/
+.venv/
+__pycache__/
+.cache/
+.mplconfig/
+
+# datasets (regenerate with generate_data.py)
+data/
+data 2/
+data_test/
+fluid_data.zip
+data_generation.log
+
+# generated artifacts
+output/
+tmp/
+videos/
+
+# macOS
+.DS_Store
