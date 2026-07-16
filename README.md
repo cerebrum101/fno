@@ -1,3 +1,13 @@
+---
+title: Source Sink Fluid FNO
+emoji: 🌊
+colorFrom: blue
+colorTo: indigo
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # Source/Sink Fluid FNO
 
 Learn the time-evolution operator of a 2D fluid driven by randomized
@@ -35,6 +45,26 @@ and returns a 64x64 GIF at 8 FPS. For a LAN deployment, bind to all interfaces:
 ```
 MPLCONFIGDIR=.mplconfig .venv/bin/python app.py --host 0.0.0.0 --port 8000
 ```
+
+## Deploying live
+
+The app needs only `app.py`, `model.py`, `generate_data.py`, and
+`checkpoints/` (`best.pt` + `norm_stats.json`) — not the `data/` directory.
+Normalization stats are baked into `checkpoints/norm_stats.json`.
+
+Recommended host: **Hugging Face Spaces** (free CPU, Docker SDK):
+
+1. Create a Space at huggingface.co/new-space, SDK = Docker, hardware = CPU basic.
+2. Push this repo to the Space:
+   ```
+   git remote add space https://huggingface.co/spaces/<user>/<space>
+   git push space main
+   ```
+3. The included `Dockerfile` serves on port 7860, which Spaces expects.
+
+The same Dockerfile works on Render, Railway, or Fly.io (they inject `$PORT`,
+which the container honors). Vercel is not suitable: its Python runtime is
+serverless with a 250MB bundle limit, far below torch + phiflow.
 
 The current-model report is in `report/current_model_report.md` and
 `output/pdf/source_sink_fluid_fno_report.pdf`. The original notebook and report

@@ -24,7 +24,7 @@ from phiml.math._optimize import Diverged
 import torch
 
 from generate_data import build_masks, layout_channel, make_grids, simulate as phiflow_simulate
-from model import FNO2d, FluidDataset, split_by_run
+from model import FNO2d
 
 ROOT = Path(__file__).resolve().parent
 RESOLUTION, FRAME_COUNT, FPS, MAX_NODES = 64, 40, 8, 6
@@ -32,12 +32,28 @@ DISPLAY_SCALE = 8
 DISPLAY_RESOLUTION = RESOLUTION * DISPLAY_SCALE
 
 
+class Normalizer:
+    """Training-set channel statistics, baked into checkpoints/norm_stats.json
+    so the app runs without the data/ directory."""
+
+    def __init__(self, stats_path: Path) -> None:
+        stats = json.loads(stats_path.read_text())
+        self.mean = np.asarray(stats["mean"], dtype=np.float32)
+        self.std = np.asarray(stats["std"], dtype=np.float32)
+        xs = np.linspace(0, 1, RESOLUTION, dtype=np.float32)
+        gx, gy = np.meshgrid(xs, xs, indexing="xy")
+        self.coords = np.stack([gx, gy], axis=-1)
+
+    def norm(self, x: np.ndarray) -> np.ndarray:
+        return (x - self.mean) / self.std
+
+    def denorm(self, x: np.ndarray) -> np.ndarray:
+        return x * self.std + self.mean
+
+
 class Surrogate:
     def __init__(self) -> None:
-        train_files, _ = split_by_run(str(ROOT / "data" / "*.npz"))
-        if not train_files:
-            raise RuntimeError("No data/*.npz files found.")
-        self.dataset = FluidDataset(train_files)
+        self.dataset = Normalizer(ROOT / "checkpoints" / "norm_stats.json")
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self.model = FNO2d(width=32, modes=12).to(self.device)
         self.model.load_state_dict(torch.load(ROOT / "checkpoints" / "best.pt", map_location=self.device))
