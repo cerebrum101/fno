@@ -6,7 +6,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
 
-COPY model.py generate_data.py app.py ./
+COPY model.py app.py ./
 COPY checkpoints/ checkpoints/
 
 ENV MPLCONFIGDIR=/tmp/mplconfig
