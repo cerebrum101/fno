@@ -15,8 +15,14 @@ this demo fast:
   peak_memory              a worst-case layout must stay under the 512 MB
                            free-instance ceiling (the alert that started this)
   metadata                 frame count and timing metadata must describe the
-                           frames actually returned
-  boot                     a fresh process must serve a valid animation at boot
+                           frames actually returned, and the payload must stay
+                           small (the GIF this replaced was 13.4 MB)
+  boot                     a fresh process must serve a valid animation at boot,
+                           already warm, and report its memory
+  golden                   every endpoint returns the same bytes for the same
+                           input as the recorded baseline, bit for bit
+  no_divergence            the driver never diverges on valid input, which is
+                           why there is no retry loop around it
 
 Every check is also run against a deliberately broken copy of the code, and
 the check must fail there. A mutation nobody catches is a test that proves
@@ -216,7 +222,9 @@ def check_metadata() -> None:
         assert raw[:2] == b"\xff\xd8", f"frame {index} is not a JPEG"
         assert len(raw) > 200, f"frame {index} is suspiciously small ({len(raw)} bytes)"
     assert len(set(frames)) > 1, "all frames are identical, the animation is frozen"
-    return {"frames": len(frames), "compute_ms": meta["compute_ms"], "bytes": sum(len(base64.b64decode(f)) for f in frames)}
+    payload = sum(len(base64.b64decode(f)) for f in frames)
+    assert payload < 1_000_000, f"payload is {payload} bytes; the GIF this replaced was 13.4 MB"
+    return {"frames": len(frames), "compute_ms": meta["compute_ms"], "bytes": payload}
 
 
 def check_boot() -> dict:
@@ -252,6 +260,8 @@ def check_boot() -> dict:
         assert health is not None and health.get("ok"), f"server never became healthy: {health}"
         warm_seconds = time.time() - started
         assert health.get("cached", 0) >= 1, f"boot warm-up did not precompute the default layout: {health}"
+        assert isinstance(health.get("peak_mb"), int) and health["peak_mb"] < MEMORY_LIMIT_MB, f"health does not report usable memory: {health}"
+        assert isinstance(health.get("rss_mb"), int), health
         body = json.dumps({"nodes": DEFAULT}).encode()
         request = urllib.request.Request(base + "/api/simulate", data=body,
                                          headers={"Content-Type": "application/json"})
@@ -271,6 +281,67 @@ def check_boot() -> dict:
             proc.kill()
 
 
+# ---------------------------------------------------------------------------
+# recorded baseline: every endpoint, byte for byte
+# ---------------------------------------------------------------------------
+GOLDEN = {
+    "default": {"sha_all": "d88e084a92049260b850cbc6b0a1aea37811987f231c98d3a093106e163b392f",
+                "sha_first": "d69ec1f6d1bbb93c308dae3a3fde091fb49a839c2738a015989304731160f94c",
+                "bytes": 265440},
+    "three": {"sha_all": "3e46399a60eb2a3ec5e35eacf8c7c17248e762ba742bde751a6148075827de5d",
+              "sha_first": "a494795420f76275b19085a613ab1262ccc6739fb3d9e36142c0902e5330da6a",
+              "bytes": 263922},
+    "six": {"sha_all": "354cdaa2be956a8ab8f09d936844962a725d6d3bb4dafb40b6cffb81f46c15ce",
+            "sha_first": "be451917b4f7f707e922d790525ab9cc5053d4d5895c959679bb592129652edb",
+            "bytes": 252894},
+}
+GOLDEN_HTML = {"sha": "459774639f5a9834cca65ff2a544e5352999a679c338ba5dc6b00738ee82d21d",
+               "bytes": 7993}
+
+
+def check_golden() -> dict:
+    """Same input, same bytes out. This is the guard against a refactor that
+    quietly changes what a visitor sees."""
+    import hashlib
+
+    measured = {}
+    for name, nodes in (("default", DEFAULT), ("three", THREE), ("six", WORST)):
+        frames = fresh_frames(nodes)
+        assert len(frames) == STEPS, (name, len(frames))
+        digest = hashlib.sha256("".join(frames).encode()).hexdigest()
+        assert digest == GOLDEN[name]["sha_all"], f"{name}: frames changed ({digest[:12]} != {GOLDEN[name]['sha_all'][:12]})"
+        assert hashlib.sha256(frames[0].encode()).hexdigest() == GOLDEN[name]["sha_first"], f"{name}: first frame changed"
+        payload = sum(len(base64.b64decode(frame)) for frame in frames)
+        assert payload == GOLDEN[name]["bytes"], f"{name}: payload {payload} bytes, expected {GOLDEN[name]['bytes']}"
+        measured[name] = digest[:12]
+    html = app.HTML.encode()
+    assert hashlib.sha256(html).hexdigest() == GOLDEN_HTML["sha"], "the page served at / changed"
+    assert len(html) == GOLDEN_HTML["bytes"], len(html)
+    measured["html"] = GOLDEN_HTML["sha"][:12]
+    return measured
+
+
+def check_no_divergence() -> dict:
+    """The driver never diverges on valid input, so nothing wraps it in a retry.
+
+    Samples the whole input space: 1-6 nodes, radius 4-12, strength 0.4-1.0.
+    Measured worst case stays near 19 in magnitude; a blow-up would have to be
+    orders of magnitude larger before the finite check could matter.
+    """
+    rng = np.random.default_rng(7)
+    worst = 0.0
+    for _ in range(120):
+        nodes = [{"kind": str(rng.choice(["source", "sink"])),
+                  "x": float(rng.uniform(0, RES - 1)), "y": float(rng.uniform(0, RES - 1)),
+                  "radius": float(rng.uniform(4, 12)), "strength": float(rng.uniform(0.4, 1.0))}
+                 for _ in range(int(rng.integers(1, app.MAX_NODES + 1)))]
+        frames = app.simulate(config_for(nodes), RES, STEPS)
+        assert np.isfinite(frames).all(), f"non-finite output for {nodes}"
+        worst = max(worst, float(np.abs(frames).max()))
+    assert worst < 100, f"the field reached {worst:.1f}, close enough to a blow-up to need a guard"
+    return {"configs": 120, "max_abs": round(worst, 1)}
+
+
 CHECKS = {
     "driver_matches_phiflow": check_driver_matches_phiflow,
     "deterministic": check_deterministic,
@@ -279,6 +350,8 @@ CHECKS = {
     "peak_memory": check_peak_memory,
     "metadata": check_metadata,
     "boot": check_boot,
+    "golden": check_golden,
+    "no_divergence": check_no_divergence,
 }
 
 
@@ -327,11 +400,19 @@ def mutate_drop_last_chunk() -> None:
     app.__dict__["_restore_rollout_chunk"] = lambda: setattr(app.Surrogate, "rollout", original)
 
 
+def mutate_colormap() -> None:
+    original = app.INFERNO
+
+    app.INFERNO = np.ascontiguousarray(original[::-1])
+    app.__dict__["_restore_inferno"] = lambda: setattr(app, "INFERNO", original)
+
+
 MUTATIONS = [
     ("corrupt the pressure solve", "driver_matches_phiflow", mutate_pressure_solve, "_restore_project"),
     ("off-by-one the frames", "metadata", mutate_off_by_one_frames, "_restore_rollout"),
     ("return the cache for the wrong key", "cache_isolated", mutate_cache_wrong_key, "_restore_key"),
     ("drop the chunk loop's last batch", "chunk_invariance", mutate_drop_last_chunk, "_restore_rollout_chunk"),
+    ("flip the colour map", "golden", mutate_colormap, "_restore_inferno"),
 ]
 
 
@@ -361,6 +442,12 @@ class PropertyTests(unittest.TestCase):
 
     def test_boot(self):
         check_boot()
+
+    def test_golden(self):
+        check_golden()
+
+    def test_no_divergence(self):
+        check_no_divergence()
 
 
 def run_all() -> int:
