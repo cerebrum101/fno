@@ -15,12 +15,11 @@ sources and sinks. Simulation: PhiFlow (periodic box, soft forcing regions,
 no solid obstacles). Model: FNO2d, per Li et al. 2020.
 
 ## Files
-- `generate_data.py` - randomized simulations -> `data/run_XXXX.npz`
-- `visualize.py`     - render raw runs to mp4 (ALWAYS eyeball before training)
-- `model.py`         - FluidDataset (state+layout+coords -> next state), FNO2d
-- `train.py`         - training loop, saves `checkpoints/best.pt`
-- `evaluate_rollout.py` - autoregressive rollout video: truth vs prediction vs error
-- `app.py` - interactive browser demo: place sources/sinks and render a 5-second GIF
+- `app.py`            - the demo: numpy MAC driver + FNO forward, HTTP server, 40 JPEG frames
+- `model.py`          - FNO2d and the dataset used to train it
+- `generate_data.py`  - randomized PhiFlow simulations -> `data/run_XXXX.npz` (training data)
+- `train.py`          - training loop, saves `checkpoints/best.pt`
+- `test_demo.py`      - property tests and mutation checks for the demo (see below)
 
 ## Verified working (in a sandbox, CPU, dummy data)
 - 3 runs x 12 steps x 32x32 generated in 15s
@@ -28,19 +27,31 @@ no solid obstacles). Model: FNO2d, per Li et al. 2020.
 - train.py 2-epoch smoke test: runs, checkpoints save
 - rollout evaluation renders videos
 
-## The real sequence
+## Running it
 ```
-pip install phiflow torch matplotlib   # plus ffmpeg on the system
-python generate_data.py --runs 500 --steps 40 --res 64        # hours, run overnight
-python visualize.py "data/*.npz" --max 5                      # EYEBALL CHECK
-python train.py --data "data/*.npz" --epochs 200 --batch 32   # ~1h on any GPU
-python evaluate_rollout.py                                    # the payoff videos
-MPLCONFIGDIR=.mplconfig .venv/bin/python app.py                # interactive web demo
+pip install torch numpy pillow        # the app needs nothing else
+python app.py                         # interactive demo on http://127.0.0.1:8000
 ```
 
 Open `http://127.0.0.1:8000`, choose source/outflow or sink, click the canvas,
-and run the 40-frame FNO rollout. The app uses the existing checkpoint as-is
-and returns a 64x64 GIF at 8 FPS. For a LAN deployment, bind to all interfaces:
+and run the 40-frame rollout. The driver runs in numpy and the FNO makes the
+one-step prediction on each state, so a run takes about half a second on one
+CPU core. Frames are 256x256 JPEG at 8 FPS.
+
+Retraining from scratch (needs phiflow and matplotlib):
+```
+pip install phiflow matplotlib
+python generate_data.py --runs 500 --steps 40 --res 64        # hours, run overnight
+python train.py --data "data/*.npz" --epochs 200 --batch 32   # ~1h on any GPU
+```
+
+## Tests
+`python test_demo.py` runs seven property checks (PhiFlow agreement, determinism,
+chunk invariance, cache isolation, peak memory, metadata, boot) and then breaks
+the code four ways to confirm each check catches its own bug. The PhiFlow
+agreement check needs phiflow installed; `SKIP_PHIFLOW=1` skips it.
+
+For a LAN deployment, bind to all interfaces:
 
 ```
 MPLCONFIGDIR=.mplconfig .venv/bin/python app.py --host 0.0.0.0 --port 8000
