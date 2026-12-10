@@ -37,7 +37,8 @@ torch.set_num_threads(1)
 ROOT = Path(__file__).resolve().parent
 RESOLUTION, FRAME_COUNT, FPS, MAX_NODES = 64, 40, 8, 6
 DISPLAY_RESOLUTION = 256
-CACHE_LIMIT = 64
+CACHE_LIMIT = 24
+FNO_CHUNK = 5
 
 
 # ---------------------------------------------------------------------------
@@ -258,9 +259,14 @@ class Surrogate:
         layout_batch = np.broadcast_to(layout, (len(driver_states),) + layout.shape)
         coords_batch = np.broadcast_to(self.dataset.coords, (len(driver_states),) + self.dataset.coords.shape)
         inp = np.concatenate([normalized, layout_batch, coords_batch], axis=-1)
-        tensor = torch.from_numpy(np.ascontiguousarray(inp)).permute(0, 3, 1, 2).to(self.device)
+        chunks = []
+        # Chunked so the peak allocation stays small on a 512 MB instance.
         with torch.inference_mode():
-            prediction = self.model(tensor).cpu().permute(0, 2, 3, 1).numpy()
+            for start in range(0, len(inp), FNO_CHUNK):
+                block = np.ascontiguousarray(inp[start:start + FNO_CHUNK])
+                tensor = torch.from_numpy(block).permute(0, 3, 1, 2).to(self.device)
+                chunks.append(self.model(tensor).cpu().permute(0, 2, 3, 1).numpy())
+        prediction = np.concatenate(chunks)
         return self.dataset.denorm(prediction).astype(np.float32)
 
     @staticmethod
@@ -366,7 +372,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         if self.path == "/health":
-            self.json_response(200, {"ok": True, "device": SURROGATE.device, "cached": len(SURROGATE.cache)})
+            mem = {}
+            try:
+                for line in open("/proc/self/status"):
+                    if line.startswith(("VmRSS:", "VmHWM:")):
+                        mem[line.split(":")[0]] = round(int(line.split()[1]) / 1024)
+            except OSError:
+                pass
+            self.json_response(200, {
+                "ok": True, "device": SURROGATE.device, "cached": len(SURROGATE.cache),
+                "rss_mb": mem.get("VmRSS"), "peak_mb": mem.get("VmHWM"),
+            })
         elif self.path in ("/", "/index.html"):
             body = HTML.encode()
             self.send_response(200)
