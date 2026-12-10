@@ -15,6 +15,7 @@ import argparse
 import base64
 import os
 import io
+import gc
 import json
 import threading
 import time
@@ -48,8 +49,6 @@ FNO_CHUNK = 5
 # faster (13.3 s -> 0.09 s for 40 steps at 64x64).
 # ---------------------------------------------------------------------------
 
-
-MAX_SPEED = 1e3
 
 class DivergedError(RuntimeError):
     pass
@@ -161,8 +160,6 @@ def simulate(config, res: int, steps: int) -> np.ndarray:
         vx, vy = _project(vx, vy, res, kx, ky, lam)
         if not np.isfinite(vx).all() or not np.isfinite(vy).all() or not np.isfinite(smoke).all():
             raise DivergedError("driver diverged")
-        if max(np.abs(vx).max(), np.abs(vy).max()) > MAX_SPEED:
-            raise DivergedError("driver diverged")
         frames[t, ..., 0] = 0.5 * (vx + np.roll(vx, -1, axis=1))
         frames[t, ..., 1] = 0.5 * (vy + np.roll(vy, -1, axis=0))
         frames[t, ..., 2] = smoke
@@ -199,7 +196,10 @@ class Surrogate:
         self.dataset = Normalizer(ROOT / "checkpoints" / "norm_stats.json")
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self.model = FNO2d(width=32, modes=12).to(self.device)
-        self.model.load_state_dict(torch.load(ROOT / "checkpoints" / "best.pt", map_location=self.device))
+        state = torch.load(ROOT / "checkpoints" / "best.pt", map_location=self.device, mmap=True)
+        self.model.load_state_dict(state)
+        del state
+        gc.collect()
         self.model.eval()
         self.lock = threading.Lock()
         self.cache: dict[Any, dict[str, Any]] = {}
@@ -241,16 +241,9 @@ class Surrogate:
         return config
 
     def driver_sequence_and_layout(self, nodes: list[dict[str, Any]]) -> tuple[np.ndarray, np.ndarray]:
-        last_error: Exception | None = None
-        for angle in (0.0, 0.45, -0.45, 0.9, -0.9):
-            config = self.config(nodes, angle)
-            masks = [mask_for(item, RESOLUTION) for item in config]
-            layout = layout_channel(config, masks, RESOLUTION)
-            try:
-                return simulate(config, RESOLUTION, FRAME_COUNT), layout
-            except DivergedError as exc:
-                last_error = exc
-        raise RuntimeError(f"PhiFlow driver diverged for this layout: {last_error}")
+        config = self.config(nodes, 0.0)
+        masks = [mask_for(item, RESOLUTION) for item in config]
+        return simulate(config, RESOLUTION, FRAME_COUNT), layout_channel(config, masks, RESOLUTION)
 
     def rollout(self, nodes: list[dict[str, Any]]) -> np.ndarray:
         driver_states, layout = self.driver_sequence_and_layout(nodes)
