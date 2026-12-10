@@ -9,8 +9,6 @@ RUN pip install --no-cache-dir --extra-index-url https://download.pytorch.org/wh
 COPY model.py app.py ./
 COPY checkpoints/ checkpoints/
 
-ENV MPLCONFIGDIR=/tmp/mplconfig
-
 # Hugging Face Spaces routes traffic to 7860; Render/Railway inject $PORT.
 EXPOSE 7860
 CMD python app.py --host 0.0.0.0 --port ${PORT:-7860}
