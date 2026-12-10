@@ -32,8 +32,10 @@ and run the 40-frame rollout. The driver runs in numpy and the FNO makes the
 one-step prediction on each state, so a run takes about half a second on one
 CPU core. Frames are 256x256 JPEG at 8 FPS.
 
-The checkpoint is served as-is; this repository no longer carries the training
-loop or the data generator that produced it.
+## Reproducibility
+`checkpoints/best.pt` is committed, so a clean clone serves the model. The training
+code and the data generator that produced it are not in this repository: you can run
+the model, not retrain it.
 
 ## Tests
 `python test_demo.py` runs nine property checks (PhiFlow agreement, determinism,
