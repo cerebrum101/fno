@@ -4,8 +4,8 @@ Run: python app.py
 The app returns 40 frames at 8 FPS, approximately five seconds.
 
 The flow field comes from the same second-order MAC driver the model was
-trained on (sim_np.py, verified against the PhiFlow reference to 1e-6
-relative L2), and the trained FNO makes the one-step prediction on each
+trained on (the numpy driver below, verified against the PhiFlow
+reference to 1e-6 relative L2), and the trained FNO makes the one-step prediction on each
 driver state, so what you see is the checkpoint's output, not raw PhiFlow.
 """
 
@@ -18,7 +18,6 @@ import io
 import json
 import threading
 import time
-import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -350,7 +349,6 @@ if(!nodes.length){nodes.push({kind:'source',x:20,y:32,radius:7,strength:0.7});no
 
 
 SURROGATE = Surrogate()
-JOBS: dict[str, dict[str, Any]] = {}
 
 
 def _warm() -> None:
