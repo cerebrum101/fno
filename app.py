@@ -23,13 +23,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+
 import numpy as np
 import torch
 from PIL import Image
 
 from model import FNO2d
 
-torch.set_num_threads(max(1, min(4, os.cpu_count() or 1)))
+torch.set_num_threads(1)
 
 ROOT = Path(__file__).resolve().parent
 RESOLUTION, FRAME_COUNT, FPS, MAX_NODES = 64, 40, 8, 6
