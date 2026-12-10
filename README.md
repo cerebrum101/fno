@@ -16,16 +16,10 @@ no solid obstacles). Model: FNO2d, per Li et al. 2020.
 
 ## Files
 - `app.py`            - the demo: numpy MAC driver + FNO forward, HTTP server, 40 JPEG frames
-- `model.py`          - FNO2d and the dataset used to train it
-- `generate_data.py`  - randomized PhiFlow simulations -> `data/run_XXXX.npz` (training data)
-- `train.py`          - training loop, saves `checkpoints/best.pt`
+- `model.py`          - FNO2d
+- `generate_data.py`  - the same driver in PhiFlow, the reference the tests compare against
 - `test_demo.py`      - property tests and mutation checks for the demo (see below)
-
-## Verified working (in a sandbox, CPU, dummy data)
-- 3 runs x 12 steps x 32x32 generated in 15s
-- dataset -> model forward -> gradient step: loss decreases
-- train.py 2-epoch smoke test: runs, checkpoints save
-- rollout evaluation renders videos
+- `checkpoints/`      - `best.pt` and the normalization stats
 
 ## Running it
 ```
@@ -38,17 +32,14 @@ and run the 40-frame rollout. The driver runs in numpy and the FNO makes the
 one-step prediction on each state, so a run takes about half a second on one
 CPU core. Frames are 256x256 JPEG at 8 FPS.
 
-Retraining from scratch (needs phiflow and matplotlib):
-```
-pip install phiflow matplotlib
-python generate_data.py --runs 500 --steps 40 --res 64        # hours, run overnight
-python train.py --data "data/*.npz" --epochs 200 --batch 32   # ~1h on any GPU
-```
+The checkpoint is served as-is; this repository no longer carries the training
+loop or the data generator that produced it.
 
 ## Tests
-`python test_demo.py` runs seven property checks (PhiFlow agreement, determinism,
-chunk invariance, cache isolation, peak memory, metadata, boot) and then breaks
-the code four ways to confirm each check catches its own bug. The PhiFlow
+`python test_demo.py` runs nine property checks (PhiFlow agreement, determinism,
+chunk invariance, cache isolation, peak memory, metadata, boot, byte-for-byte
+golden output, no divergence) and then breaks the code five ways to confirm each
+check catches its own bug. The PhiFlow
 agreement check needs phiflow installed; `SKIP_PHIFLOW=1` skips it.
 
 For a LAN deployment, bind to all interfaces:
